@@ -46,6 +46,7 @@ Run the files in `supabase/migrations/` in order, either with the Supabase CLI (
 1. `20261224000001_init.sql`: tables, row-level security, functions
 2. `20261224000002_storage.sql`: the private `media` bucket and its policies
 3. `20261224000003_connect_account.sql`: the function that saves a connected account
+4. `20261224000004_service_role.sql`: the grants the server key needs to save a connected account
 
 ### Supabase Auth settings
 
