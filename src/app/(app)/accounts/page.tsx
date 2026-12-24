@@ -15,6 +15,7 @@ const MESSAGES: Record<string, string> = {
   profile: "Connected, but the account's profile could not be read. Try again.",
   not_professional: "That Instagram account is not a Business or Creator account.",
   config: "This platform's keys are not set on the server.",
+  save: "The platform accepted the connection, but the account could not be saved. Try again.",
 };
 
 export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ connected?: string; error?: string }> }) {

@@ -51,7 +51,8 @@ export function AccountsList({ accounts, usage, limits, configured, timezone }: 
             <p className="mt-1 text-xs text-muted">
               {platform === "instagram"
                 ? "Business and Creator accounts only. Personal accounts cannot publish through the API."
-                : "X bills the developer app per post. See docs/platform-limits.md for prices."}
+                : "X bills the developer app per post. See docs/platform-limits.md for prices."}{" "}
+              Connect as many as you like. Each connection adds the account that is signed in on {PLATFORM_LABEL[platform]} in this browser, so switch accounts there first to add another.
             </p>
             {!configured[platform] ? (
               <div className="mt-3">
