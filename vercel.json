@@ -1,13 +1,25 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": [
+    "dub1"
+  ],
   "daemons": {
     "worker": {
       "root": ".",
       "entrypoint": "worker/Dockerfile",
-      "instances": { "iad1": 1 },
-      "resources": { "requests": { "memory": "1Gi" } },
+      "instances": {
+        "dub1": 1
+      },
+      "resources": {
+        "requests": {
+          "memory": "1Gi"
+        }
+      },
       "livenessProbe": {
-        "httpGet": { "port": 8080, "path": "/health" },
+        "httpGet": {
+          "port": 8080,
+          "path": "/health"
+        },
         "initialDelaySeconds": 20,
         "periodSeconds": 30,
         "timeoutSeconds": 5
