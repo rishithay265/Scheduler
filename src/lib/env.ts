@@ -34,15 +34,19 @@ export const serverEnv = {
   get xClientSecret() {
     return required("X_CLIENT_SECRET", process.env.X_CLIENT_SECRET);
   },
-  get instagramAppId() {
-    return required("INSTAGRAM_APP_ID", process.env.INSTAGRAM_APP_ID);
+  get metaAppId() {
+    return required("META_APP_ID", process.env.META_APP_ID);
   },
-  get instagramAppSecret() {
-    return required("INSTAGRAM_APP_SECRET", process.env.INSTAGRAM_APP_SECRET);
+  get metaAppSecret() {
+    return required("META_APP_SECRET", process.env.META_APP_SECRET);
+  },
+  /** The Facebook Login for Business configuration that signs people in for Instagram. */
+  get instagramLoginConfigId() {
+    return required("INSTAGRAM_LOGIN_CONFIG_ID", process.env.INSTAGRAM_LOGIN_CONFIG_ID);
   },
   isConfigured(platform: "x" | "instagram") {
     return platform === "x"
       ? Boolean(process.env.X_CLIENT_ID && process.env.X_CLIENT_SECRET)
-      : Boolean(process.env.INSTAGRAM_APP_ID && process.env.INSTAGRAM_APP_SECRET);
+      : Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET && process.env.INSTAGRAM_LOGIN_CONFIG_ID);
   },
 };

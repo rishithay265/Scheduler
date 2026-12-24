@@ -6,7 +6,7 @@ import type { Platform } from "@/lib/platforms/limits";
 import { xAuthorizeUrl } from "@/lib/platforms/x";
 import { createClient } from "@/lib/supabase/server";
 
-// Sends the signed-in user to X's or Instagram's own login page. The app
+// Sends the signed-in user to X's or Meta's own login page. The app
 // never sees a password: the platform hands back a code that the callback
 // exchanges for tokens.
 export async function GET(request: NextRequest, ctx: { params: Promise<{ platform: string }> }) {
@@ -27,7 +27,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ platfor
   const target =
     platform === "x"
       ? xAuthorizeUrl({ clientId: serverEnv.xClientId, redirectUri, state: value.state, codeChallenge: challenge! })
-      : igAuthorizeUrl({ appId: serverEnv.instagramAppId, redirectUri, state: value.state });
+      : igAuthorizeUrl({ appId: serverEnv.metaAppId, configId: serverEnv.instagramLoginConfigId, redirectUri, state: value.state });
 
   const response = NextResponse.redirect(target);
   response.cookies.set(stateCookieName(platform), cookie, {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PublishError } from "@/lib/platforms/errors";
-import { igAuthorizeUrl, igExchangeCode } from "@/lib/platforms/instagram";
+import { igAuthorizeUrl, igExchangeCode, igInspectToken, igListAccounts } from "@/lib/platforms/instagram";
 import { containerFingerprint, createInstagramPublisher } from "../../worker/publishers/instagram";
 import type { JobMedia } from "../../worker/types";
 import { fakeHttp, json, testContext, testJob } from "../helpers/http";
@@ -46,7 +46,7 @@ describe("Instagram publisher", () => {
       `GET ${V}/ig_media_9`,
     ]);
     const create = http.calls.find((c) => c.method === "POST" && c.path.endsWith("/media"))!;
-    expect(create.url.startsWith("https://graph.instagram.com/")).toBe(true);
+    expect(create.url.startsWith("https://graph.facebook.com/")).toBe(true);
     expect(create.body).toEqual({ image_url: "https://storage.test/user-1/a/photo.jpg?token=signed", caption: "Morning light #photo", access_token: "secret-access-token" });
     expect(http.calls.find((c) => c.path.endsWith("/media_publish"))!.body).toEqual({ creation_id: "c1", access_token: "secret-access-token" });
   });
@@ -281,16 +281,57 @@ describe("Instagram publisher", () => {
     });
   });
 
-  it("builds the login URL and strips the #_ Instagram appends to the code", async () => {
-    const u = new URL(igAuthorizeUrl({ appId: "123", redirectUri: "https://app.test/api/oauth/instagram/callback", state: "st" }));
-    expect(u.origin + u.pathname).toBe("https://www.instagram.com/oauth/authorize");
-    expect(u.searchParams.get("scope")).toBe("instagram_business_basic,instagram_business_content_publish");
+  it("builds the Unified login URL from the configuration, with no scope", () => {
+    const u = new URL(igAuthorizeUrl({ appId: "123", configId: "cfg-9", redirectUri: "https://app.test/api/oauth/instagram/callback", state: "st" }));
+    expect(u.origin + u.pathname).toBe("https://www.facebook.com/dialog/oauth");
+    expect(u.searchParams.get("client_id")).toBe("123");
+    expect(u.searchParams.get("config_id")).toBe("cfg-9");
+    expect(u.searchParams.get("redirect_uri")).toBe("https://app.test/api/oauth/instagram/callback");
     expect(u.searchParams.get("response_type")).toBe("code");
+    expect(u.searchParams.get("state")).toBe("st");
+    expect(u.searchParams.get("override_default_response_type")).toBe("true");
+    expect(u.searchParams.get("prompt")).toBe("login");
+    expect(u.searchParams.has("scope")).toBe(false);
+  });
 
-    const http = fakeHttp({ "POST /oauth/access_token": () => json({ data: [{ access_token: "short", user_id: "17841400000000000", permissions: "instagram_business_basic" }] }) });
-    const out = await igExchangeCode({ appId: "123", appSecret: "sec" }, { code: "AQB123#_", redirectUri: "https://app.test/api/oauth/instagram/callback" }, http.fetch);
-    expect(out).toEqual({ accessToken: "short", userId: "17841400000000000" });
-    expect(http.calls[0].url).toBe("https://api.instagram.com/oauth/access_token");
-    expect((http.calls[0].body as Record<string, string>).code).toBe("AQB123");
+  it("exchanges the login code for a system-user token, which may never expire", async () => {
+    const app = { appId: "123", appSecret: "sec" };
+    const now = new Date("2026-12-24T00:00:00Z");
+    const never = fakeHttp({ [`GET ${V}/oauth/access_token`]: () => json({ access_token: "suat-1", token_type: "bearer" }) });
+    expect(await igExchangeCode(app, { code: "AQB123", redirectUri: "https://app.test/cb" }, never.fetch, now)).toEqual({ accessToken: "suat-1", expiresAt: null });
+    const q = new URL(never.calls[0].url);
+    expect(q.origin).toBe("https://graph.facebook.com");
+    expect(Object.fromEntries(q.searchParams)).toEqual({ client_id: "123", client_secret: "sec", redirect_uri: "https://app.test/cb", code: "AQB123" });
+
+    const sixty = fakeHttp({ [`GET ${V}/oauth/access_token`]: () => json({ access_token: "suat-2", token_type: "bearer", expires_in: 5184000 }) });
+    const out = await igExchangeCode(app, { code: "c", redirectUri: "https://app.test/cb" }, sixty.fetch, now);
+    expect(out.expiresAt?.toISOString()).toBe("2027-02-22T00:00:00.000Z");
+  });
+
+  it("reads the granted permissions and expiry from Meta", async () => {
+    const http = fakeHttp({
+      [`GET ${V}/debug_token`]: () => json({ data: { app_id: "123", is_valid: true, expires_at: 0, scopes: ["instagram_basic", "instagram_content_publish", "ads_read"] } }),
+    });
+    const info = await igInspectToken({ appId: "123", appSecret: "sec" }, "suat-1", http.fetch);
+    expect(info).toEqual({ valid: true, scopes: ["instagram_basic", "instagram_content_publish", "ads_read"], expiresAt: null });
+    const q = new URL(http.calls[0].url);
+    expect(q.searchParams.get("input_token")).toBe("suat-1");
+    expect(q.searchParams.get("access_token")).toBe("123|sec");
+  });
+
+  it("lists every Instagram account the login granted, across pages", async () => {
+    let page = 0;
+    const http = fakeHttp({
+      [`GET ${V}/me/assigned_instagram_accounts`]: () =>
+        ++page === 1
+          ? json({ data: [{ id: "1784140001", username: "studio", name: "Studio", profile_picture_url: "https://cdn.test/a.jpg" }], paging: { cursors: { after: "CUR" }, next: "https://graph.facebook.com/next" } })
+          : json({ data: [{ id: "1784140002", username: "shop" }], paging: { cursors: { after: "END" } } }),
+    });
+    expect(await igListAccounts("suat-1", http.fetch)).toEqual([
+      { id: "1784140001", username: "studio", name: "Studio", avatarUrl: "https://cdn.test/a.jpg" },
+      { id: "1784140002", username: "shop", name: null, avatarUrl: null },
+    ]);
+    expect(http.calls.length).toBe(2);
+    expect(new URL(http.calls[1].url).searchParams.get("after")).toBe("CUR");
   });
 });

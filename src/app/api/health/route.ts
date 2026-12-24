@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
         token_encryption: Boolean(env.TOKEN_ENCRYPTION_KEY),
         app_url: Boolean(env.APP_URL),
         x: Boolean(env.X_CLIENT_ID && env.X_CLIENT_SECRET),
-        instagram: Boolean(env.INSTAGRAM_APP_ID && env.INSTAGRAM_APP_SECRET),
+        instagram: Boolean(env.META_APP_ID && env.META_APP_SECRET && env.INSTAGRAM_LOGIN_CONFIG_ID),
         email_alerts: env.EMAIL_ALERTS_CONFIGURED === "true" || Boolean(env.RESEND_API_KEY),
       },
       mcp_oauth: await mcpOauth(env.NEXT_PUBLIC_SUPABASE_URL),

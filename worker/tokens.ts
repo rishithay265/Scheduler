@@ -20,7 +20,7 @@ type TokenRow = {
 
 type Account = { id: string; platform: Platform };
 type Mode = "publish" | "keepalive";
-type NewTokens = { access: string; refresh: string | null; expiresAt: Date };
+type NewTokens = { access: string; refresh: string | null; expiresAt: Date | null };
 type TokenDeps = Pick<Deps, "pool" | "key" | "fetch" | "apps" | "log" | "appUrl" | "sleep">;
 
 export function needsRefresh(platform: Platform, row: Pick<TokenRow, "access_expires_at" | "access_issued_at" | "refresh_token_enc">, mode: Mode, now = Date.now()): boolean {
@@ -31,9 +31,11 @@ export function needsRefresh(platform: Platform, row: Pick<TokenRow, "access_exp
     if (expires !== null && expires - now < X_LIMITS.accessTokenRefreshBeforeExpiryMs) return true;
     return mode === "keepalive" && age > X_LIMITS.keepAliveRefreshMs;
   }
-  // Instagram refuses to refresh a token younger than a day.
+  // Instagram's default token never expires, so there is nothing to renew.
+  if (expires === null) return false;
+  // One that does expire is renewed in its last 15 days, at most once a day.
   if (age < INSTAGRAM_LIMITS.tokenMinAgeForRefreshMs) return false;
-  return expires === null || expires - now < INSTAGRAM_LIMITS.tokenRefreshBeforeExpiryMs;
+  return expires - now < INSTAGRAM_LIMITS.tokenRefreshBeforeExpiryMs;
 }
 
 function open(deps: Pick<Deps, "key">, payload: string, accountId: string): string {
@@ -75,7 +77,8 @@ async function requestNewTokens(deps: TokenDeps, account: Account, row: TokenRow
     return { access: set.accessToken, refresh: set.refreshToken, expiresAt: set.expiresAt };
   }
   if (isExpired(row)) throw new PublishError("auth", "The Instagram login expired before it could be renewed", { code: "token_expired" });
-  const tok = await igRefreshToken(open(deps, row.access_token_enc, account.id), deps.fetch);
+  if (!deps.apps.instagram) throw new PublishError("validation", "META_APP_ID and META_APP_SECRET are not set on the worker, so the Instagram login cannot be renewed", { code: "not_configured" });
+  const tok = await igRefreshToken(deps.apps.instagram, open(deps, row.access_token_enc, account.id), deps.fetch);
   return { access: tok.accessToken, refresh: null, expiresAt: tok.expiresAt };
 }
 
@@ -180,7 +183,8 @@ async function saveWithRetry(deps: TokenDeps, account: Account, row: TokenRow, f
 
 /**
  * Renews tokens that are due whether or not a post is waiting: X weekly so the
- * refresh token stays alive, Instagram in the last 15 days of its 60.
+ * refresh token stays alive, and an Instagram token that expires in its last
+ * 15 days. Instagram tokens set to never expire are left alone.
  */
 export async function refreshDueTokens(deps: TokenDeps, limit = 50): Promise<{ refreshed: number; failed: number }> {
   const { rows } = await deps.pool.query(
@@ -192,7 +196,7 @@ export async function refreshDueTokens(deps: TokenDeps, limit = 50): Promise<{ r
              and t.access_issued_at < now() - ($1::bigint * interval '1 millisecond'))
           or (a.platform = 'instagram'
              and t.access_issued_at < now() - ($2::bigint * interval '1 millisecond')
-             and (t.access_expires_at is null or t.access_expires_at < now() + ($3::bigint * interval '1 millisecond')))
+             and t.access_expires_at is not null and t.access_expires_at < now() + ($3::bigint * interval '1 millisecond'))
         )
       order by t.access_expires_at nulls first
       limit $4`,

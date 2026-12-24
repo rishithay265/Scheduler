@@ -4,12 +4,10 @@ import { redact } from "@/lib/crypto";
 import { serverEnv } from "@/lib/env";
 import { readOAuthState, stateCookieName } from "@/lib/oauth-state";
 import { errorText } from "@/lib/platforms/errors";
-import { igExchangeCode, igGetMe, igLongLivedToken } from "@/lib/platforms/instagram";
+import { igExchangeCode, igInspectToken, igListAccounts } from "@/lib/platforms/instagram";
 import { INSTAGRAM_LIMITS, type Platform } from "@/lib/platforms/limits";
 import { xExchangeCode, xGetMe } from "@/lib/platforms/x";
 import { createClient } from "@/lib/supabase/server";
-
-const PROFESSIONAL = new Set(["BUSINESS", "MEDIA_CREATOR", "CREATOR"]);
 
 // Where X and Instagram send the user back. Exchanges the code for tokens,
 // reads the account's profile and stores the account. Tokens are encrypted
@@ -60,27 +58,32 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ platfor
       return back(`connected=${encodeURIComponent(me.username)}`);
     }
 
-    const app = { appId: serverEnv.instagramAppId, appSecret: serverEnv.instagramAppSecret };
-    const short = await igExchangeCode(app, { code, redirectUri });
-    const long = await igLongLivedToken(app, short.accessToken);
+    const app = { appId: serverEnv.metaAppId, appSecret: serverEnv.metaAppSecret };
+    const token = await igExchangeCode(app, { code, redirectUri });
     step = "profile";
-    const me = await igGetMe(long.accessToken);
-    // Only Business and Creator accounts can publish through the API.
-    if (me.accountType && !PROFESSIONAL.has(me.accountType.toUpperCase())) return back("error=not_professional");
+    // What the person actually granted, read from Meta instead of assumed.
+    const info = await igInspectToken(app, token.accessToken);
+    const missing = INSTAGRAM_LIMITS.scopes.filter((s) => !info.scopes.includes(s));
+    if (missing.length > 0) return back("error=missing_permission");
+    // One login can grant several Instagram accounts. Each becomes its own connection.
+    const accounts = await igListAccounts(token.accessToken);
+    if (accounts.length === 0) return back("error=no_instagram_account");
     step = "save";
-    await saveConnectedAccount({
-      userId: data.user.id,
-      platform,
-      platformUserId: me.id,
-      username: me.username,
-      displayName: me.name,
-      avatarUrl: me.avatarUrl,
-      scopes: [...INSTAGRAM_LIMITS.scopes],
-      accessToken: long.accessToken,
-      refreshToken: null,
-      expiresAt: long.expiresAt,
-    });
-    return back(`connected=${encodeURIComponent(me.username)}`);
+    for (const account of accounts) {
+      await saveConnectedAccount({
+        userId: data.user.id,
+        platform,
+        platformUserId: account.id,
+        username: account.username,
+        displayName: account.name,
+        avatarUrl: account.avatarUrl,
+        scopes: info.scopes,
+        accessToken: token.accessToken,
+        refreshToken: null,
+        expiresAt: info.expiresAt ?? token.expiresAt,
+      });
+    }
+    return back(`connected=${encodeURIComponent(accounts.map((a) => a.username).join(", @"))}`);
   } catch (e) {
     // Logged for the operator, with anything token-shaped removed.
     console.error(`[oauth:${platform}] ${step} failed: ${redact(errorText(e))}`);

@@ -70,7 +70,8 @@ Authentication > OAuth Server (needed only for the MCP server):
 | `APP_URL` | web, worker | Public URL of the web app, no trailing slash. OAuth callbacks hang off it |
 | `TOKEN_ENCRYPTION_KEY` | web, worker | 32 random bytes, base64: `openssl rand -base64 32`. Web and worker must share it. Losing it means every account has to reconnect |
 | `X_CLIENT_ID`, `X_CLIENT_SECRET` | web, worker | OAuth 2.0 client of your X app |
-| `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` | web, worker | Instagram app ID and secret of your Meta app |
+| `META_APP_ID`, `META_APP_SECRET` | web, worker | App ID and App secret of your Meta app (App settings > Basic) |
+| `INSTAGRAM_LOGIN_CONFIG_ID` | web | Configuration ID from the Meta app's "API setup with Unified login" page |
 | `DATABASE_URL` | worker | Postgres connection string. On a host without IPv6 (Vercel, most container hosts) use Supabase's Session pooler string |
 | `RESEND_API_KEY`, `ALERT_FROM_EMAIL` | worker | Email alerts through Resend. Leave empty to record alerts without sending |
 | `EMAIL_ALERTS_CONFIGURED` | web | `true` once the worker can send, so Settings stops warning |
@@ -93,11 +94,15 @@ The app asks for `tweet.read tweet.write users.read media.write offline.access`.
 
 ## Meta (Instagram) app
 
-1. At developers.facebook.com create an app with an Instagram use case and pick "API setup with Instagram login".
-2. Add the permissions `instagram_business_basic` and `instagram_business_content_publish`.
-3. In Business login settings set the OAuth redirect URI to `<APP_URL>/api/oauth/instagram/callback`.
-4. Copy the Instagram app ID and Instagram app secret from that page into `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET`. These are not the Meta app ID.
-5. Until the app passes App Review it has Standard Access: it can only post to accounts added under App roles as Instagram Testers. Add each account, then accept the invite inside Instagram (Settings > Apps and websites > Tester invites).
+Meta stopped offering "Instagram login" to new apps in late 2026. This app uses the Unified login that replaced it.
+
+1. At developers.facebook.com create an app with the use case "Manage messaging and content on Instagram". The app has to belong to a business portfolio.
+2. Open Use cases, Customise, "API setup with Unified login". Press "Create new configuration" and create it from the template (General, system-user access token, never expires, Instagram account as the asset). Copy the Configuration ID into `INSTAGRAM_LOGIN_CONFIG_ID`.
+3. On the same page register the redirect URL `<APP_URL>/api/oauth/instagram/callback`.
+4. From App settings > Basic copy the App ID and App secret into `META_APP_ID` and `META_APP_SECRET`.
+5. Until the app passes App Review it has Standard Access: only people with a role on the app can connect. Under App roles add each Instagram account as an Instagram Tester, then accept the invite inside Instagram (Settings > Apps and websites > Tester invites).
+
+When you press Connect, Meta asks which Instagram accounts to share. Every account you tick is added, so one login can connect several. The app needs `instagram_basic` and `instagram_content_publish` and refuses the connection if either was not granted. The token Meta issues does not expire, so there is nothing to renew. If you set the configuration to 60-day tokens instead, the worker renews them in their last 15 days.
 
 Accounts must be Business or Creator accounts. Instagram fetches media by URL, so the worker hands Meta a short-lived signed URL from Supabase Storage. Images must be JPEG.
 

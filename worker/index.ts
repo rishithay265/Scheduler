@@ -16,7 +16,7 @@ async function main(): Promise<void> {
 
   if (!deps.sendEmail) deps.log.warn("RESEND_API_KEY or ALERT_FROM_EMAIL is not set: alerts will be recorded and not emailed");
   if (!deps.apps.x) deps.log.warn("X_CLIENT_ID or X_CLIENT_SECRET is not set: X logins cannot be renewed");
-  if (!deps.apps.instagram) deps.log.warn("INSTAGRAM_APP_ID or INSTAGRAM_APP_SECRET is not set");
+  if (!deps.apps.instagram) deps.log.warn("META_APP_ID or META_APP_SECRET is not set: Instagram logins that expire cannot be renewed");
 
   const worker = new Worker(deps);
   worker.start();

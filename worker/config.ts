@@ -63,7 +63,7 @@ export function loadDeps(env: NodeJS.ProcessEnv = process.env): Deps {
     publishers: createPublishers(),
     apps: {
       x: env.X_CLIENT_ID && env.X_CLIENT_SECRET ? { clientId: env.X_CLIENT_ID, clientSecret: env.X_CLIENT_SECRET } : null,
-      instagram: env.INSTAGRAM_APP_ID && env.INSTAGRAM_APP_SECRET ? { appId: env.INSTAGRAM_APP_ID, appSecret: env.INSTAGRAM_APP_SECRET } : null,
+      instagram: env.META_APP_ID && env.META_APP_SECRET ? { appId: env.META_APP_ID, appSecret: env.META_APP_SECRET } : null,
     },
     sendEmail: emailConfig ? (email) => sendEmail(emailConfig, email) : null,
     appUrl: (env.APP_URL ?? "http://localhost:3000").replace(/\/$/, ""),

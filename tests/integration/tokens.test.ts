@@ -216,7 +216,7 @@ describe.skipIf(!hasDb)("token refresh", () => {
     expect(x.state.calls.length).toBe(1);
   });
 
-  it("refreshes an Instagram token in its last fifteen days", async () => {
+  it("refreshes an expiring Instagram token in its last fifteen days", async () => {
     const a = await createAccount(db.pool, user, "instagram", {
       accessToken: "ig-old",
       refreshToken: null,
@@ -234,9 +234,11 @@ describe.skipIf(!hasDb)("token refresh", () => {
     expect(await getAccessToken(deps, a)).toBe("ig-new");
     expect(calls.length).toBe(1);
     const u = new URL(calls[0]);
-    expect(u.origin + u.pathname).toBe("https://graph.instagram.com/refresh_access_token");
-    expect(u.searchParams.get("grant_type")).toBe("ig_refresh_token");
-    expect(u.searchParams.get("access_token")).toBe("ig-old");
+    expect(u.origin + u.pathname).toBe("https://graph.facebook.com/v27.0/oauth/access_token");
+    expect(u.searchParams.get("grant_type")).toBe("fb_exchange_token");
+    expect(u.searchParams.get("fb_exchange_token")).toBe("ig-old");
+    expect(u.searchParams.get("set_token_expires_in_60_days")).toBe("true");
+    expect(u.searchParams.get("client_id")).toBe("ig-app");
 
     const t = await tokens(a.id);
     expect(t.access).toBe("ig-new");
@@ -253,6 +255,21 @@ describe.skipIf(!hasDb)("token refresh", () => {
     const deps = testDeps(db.pool);
     expect(await getAccessToken(deps, young)).toBe("ig-young");
     expect(await getAccessToken(deps, mid)).toBe("ig-mid");
+  });
+
+  it("never renews an Instagram token that does not expire", async () => {
+    const a = await createAccount(db.pool, user, "instagram", { accessToken: "ig-forever", refreshToken: null, expiresAt: null, issuedAt: new Date(Date.now() - 400 * DAY) });
+    const calls: string[] = [];
+    const deps = testDeps(db.pool, {
+      fetch: async (url) => {
+        calls.push(url);
+        return json({ access_token: "should-not-happen" });
+      },
+    });
+    expect(await getAccessToken(deps, a)).toBe("ig-forever");
+    expect(await refreshDueTokens(deps)).toEqual({ refreshed: 0, failed: 0 });
+    expect(calls.length).toBe(0);
+    expect((await account(a.id)).status).toBe("active");
   });
 
   it("marks an Instagram account for reconnecting once its token has expired", async () => {

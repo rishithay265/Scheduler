@@ -6,23 +6,24 @@ The limits the code enforces live in `src/lib/platforms/limits.ts`. Change them 
 
 ## Instagram
 
-The app uses **Instagram API with Instagram Login** (Business Login for Instagram). It needs no Facebook Page, and it works for Business and Creator accounts.
+The app uses **Instagram API with Unified Login**. Meta's overview (updated 2026-10-29) recommends it for new integrations, and apps created since late October 2026 no longer get the "API setup with Instagram login" option in the dashboard. People sign in through a Facebook Login for Business configuration, pick the Instagram accounts to share, and the app receives a system-user access token. No Facebook Page is needed. The Meta app must belong to a business portfolio, and accounts must be Business or Creator accounts.
 
-### Auth and scopes
+### Auth and permissions
 
 | Item | Value | Source |
 |---|---|---|
-| Authorize URL | `https://www.instagram.com/oauth/authorize` | [Business Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) |
-| Scopes | `instagram_business_basic`, `instagram_business_content_publish` | [Business Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login), [Content Publishing](https://developers.facebook.com/docs/instagram-platform/content-publishing/) |
-| Old scope names | `business_basic`, `business_content_publish` and the rest were deprecated on 2025-01-27 | [Business Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) |
-| Auth code | Valid 1 hour, single use. Strip the trailing `#_` | same |
-| Code exchange | `POST https://api.instagram.com/oauth/access_token` returns a short-lived token and `user_id` | same |
-| Long-lived token | `GET https://graph.instagram.com/access_token?grant_type=ig_exchange_token`, about 60 days (`expires_in` 5183944 in the example) | same |
-| Refresh | `GET https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token`. Token must be at least 24 hours old and not expired. A refreshed token lasts 60 days. A token not refreshed in 60 days is dead and the user has to reconnect | [Refresh Access Token](https://developers.facebook.com/documentation/instagram-platform/reference/refresh_access_token) |
-| API host | `graph.instagram.com` | [Content Publishing](https://developers.facebook.com/docs/instagram-platform/content-publishing/) |
-| Access level | Standard Access for accounts you own or manage and have added to the app. Advanced Access (App Review) to serve other people's accounts | [Business Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) |
+| Login options | Unified Login for new integrations, Instagram Login for existing ones, Facebook Login for Page-linked ones | [Instagram Platform overview](https://developers.facebook.com/documentation/instagram-platform/overview) |
+| Login page | `https://www.facebook.com/dialog/oauth` with `client_id` (Meta app ID), `config_id`, `redirect_uri`, `response_type=code`, `state`. `config_id` replaces `scope` | [Facebook Login for Business](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business), the Login URL shown in the app dashboard |
+| Permissions | `instagram_basic`, `instagram_content_publish`, set in the configuration. The dashboard's template also adds ads, comments and messages permissions, which this app does not use | [Instagram Platform overview](https://developers.facebook.com/documentation/instagram-platform/overview), [Content Publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing) |
+| Code exchange | `GET https://graph.facebook.com/{version}/oauth/access_token?client_id&client_secret&redirect_uri&code` with the Meta app ID and secret | [Facebook Login for Business](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business) |
+| Token | Business Integration System User access token. Never expires by default. A configuration can set 60 days instead | same |
+| Refresh (60-day tokens only) | `GET /oauth/access_token?grant_type=fb_exchange_token&client_id&client_secret&set_token_expires_in_60_days=true&fb_exchange_token=`. Must happen within the 60 days. Tokens that never expire need none | [System user tokens](https://developers.facebook.com/docs/business-management-apis/system-users/install-apps-and-generate-tokens) |
+| Granted permissions and expiry | `GET /debug_token?input_token=&access_token={app-id}|{app-secret}` | [Access tokens](https://developers.facebook.com/documentation/facebook-login/guides/access-tokens) |
+| Accounts granted | `GET /me/assigned_instagram_accounts?fields=id,username,name,profile_picture_url`. `/me` is the system user, not the Instagram account. Meta's overview does not print this endpoint: it is taken from working integrations and is confirmed on the first live connection | [integration write-up](https://www.tryadeli.com/blog/instagram-api-unified-login-integration) |
+| API host | `graph.facebook.com` | [Instagram Platform overview](https://developers.facebook.com/documentation/instagram-platform/overview) |
+| Access level | Standard Access reaches only people with a role on the Meta app (Instagram Testers). Advanced Access (App Review, app Live) to serve other people's accounts | app dashboard, [Instagram Platform overview](https://developers.facebook.com/documentation/instagram-platform/overview) |
 
-Resumable uploads through `rupload.facebook.com` are only for apps on Facebook Login for Business, so this app always gives Meta a URL to fetch.
+The app always gives Meta a URL to fetch media from, and does not use resumable uploads through `rupload.facebook.com`.
 
 ### Publishing flow
 

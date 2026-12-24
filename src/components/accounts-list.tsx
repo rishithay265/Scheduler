@@ -52,14 +52,17 @@ export function AccountsList({ accounts, usage, limits, configured, timezone }: 
               {platform === "instagram"
                 ? "Business and Creator accounts only. Personal accounts cannot publish through the API."
                 : "X bills the developer app per post. See docs/platform-limits.md for prices."}{" "}
-              Connect as many as you like. Each connection adds the account that is signed in on {PLATFORM_LABEL[platform]} in this browser, so switch accounts there first to add another.
+              Connect as many as you like.{" "}
+              {platform === "instagram"
+                ? "Meta asks which Instagram accounts to share, and every one you tick is added."
+                : "Each connection adds the account that is signed in on X in this browser, so switch accounts there first to add another."}
             </p>
             {!configured[platform] ? (
               <div className="mt-3">
                 <Notice tone="warn">
                   {platform === "x"
                     ? "X_CLIENT_ID and X_CLIENT_SECRET are not set, so connecting is turned off."
-                    : "INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET are not set, so connecting is turned off."}{" "}
+                    : "META_APP_ID, META_APP_SECRET and INSTAGRAM_LOGIN_CONFIG_ID are not all set, so connecting is turned off."}{" "}
                   The README covers the developer app setup.
                 </Notice>
               </div>

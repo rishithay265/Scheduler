@@ -12,7 +12,9 @@ export const PLATFORM_LABEL: Record<Platform, string> = {
 };
 
 export const INSTAGRAM_LIMITS = {
-  scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+  // The permissions the app needs from the login configuration. The
+  // configuration may grant more; these two are checked at connect.
+  scopes: ["instagram_basic", "instagram_content_publish"],
   caption: { maxChars: 2200, maxHashtags: 30, maxMentions: 20 },
   image: {
     mimeTypes: ["image/jpeg"],
@@ -39,7 +41,8 @@ export const INSTAGRAM_LIMITS = {
   // Seconds after container creation at which to read status_code, then
   // once a minute, stopping at five minutes.
   containerPollScheduleSec: [0, 5, 15, 30, 60, 120, 180, 240, 300],
-  tokenLifetimeMs: 60 * 24 * 60 * 60_000,
+  // Only for a login configuration set to 60-day tokens. The default
+  // configuration issues tokens that never expire and are never renewed.
   tokenMinAgeForRefreshMs: 24 * 60 * 60_000,
   tokenRefreshBeforeExpiryMs: 15 * 24 * 60 * 60_000,
 } as const;

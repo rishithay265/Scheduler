@@ -1,6 +1,6 @@
 import type pg from "pg";
 import type { FetchLike } from "../src/lib/platforms/errors";
-import type { InstagramAppConfig } from "../src/lib/platforms/instagram";
+import type { MetaAppConfig } from "../src/lib/platforms/instagram";
 import type { MediaKind, Platform } from "../src/lib/platforms/limits";
 import type { XAppConfig } from "../src/lib/platforms/x";
 import type { Email } from "../src/lib/email";
@@ -57,7 +57,7 @@ export type Deps = {
   log: Logger;
   media: MediaStore;
   publishers: Record<Platform, Publisher>;
-  apps: { x: XAppConfig | null; instagram: InstagramAppConfig | null };
+  apps: { x: XAppConfig | null; instagram: MetaAppConfig | null };
   /** Null when email is not configured. Alerts are then recorded as skipped. */
   sendEmail: ((email: Email) => Promise<void>) | null;
   appUrl: string;
