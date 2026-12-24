@@ -42,6 +42,42 @@ describe.skipIf(!hasDb)("row-level security and write guards", () => {
     expect(rows).toEqual([]);
   });
 
+  // New Supabase projects give the service role nothing on public tables by
+  // default. The server key must still be able to save a connected account.
+  it("lets the service role look up and save an account, and never read tokens", async () => {
+    const c = await db.pool.connect();
+    const id = "5f0f3a52-6a0e-4d53-9d8e-2b1c6f0a9e11";
+    try {
+      await c.query("begin");
+      await c.query("set local role service_role");
+      expect((await c.query("select id from social_accounts where user_id = $1", [alice])).rows.length).toBe(1);
+      await c.query(
+        "select connect_social_account($1, $2, 'instagram', '178400001', 'newshop', 'New Shop', null, '{instagram_basic}', 'enc-access', null, null)",
+        [id, alice],
+      );
+      expect((await c.query("select username from social_accounts where id = $1", [id])).rows[0].username).toBe("newshop");
+      await c.query("savepoint s");
+      const denied = await c.query("select * from social_account_tokens").catch((e) => e);
+      expect(denied.code).toBe("42501");
+      await c.query("rollback to savepoint s");
+      await c.query("commit");
+    } catch (e) {
+      await c.query("rollback").catch(() => {});
+      throw e;
+    } finally {
+      await c.query("reset role").catch(() => {});
+      c.release();
+    }
+    const saved = await db.pool.query("select access_token_enc, access_expires_at from social_account_tokens where account_id = $1", [id]);
+    expect(saved.rows).toEqual([{ access_token_enc: "enc-access", access_expires_at: null }]);
+    // A signed-in user cannot call it, so nobody can plant an account from the browser.
+    const asAlice = await asUser(db.pool, alice, (cl) =>
+      cl.query("select connect_social_account($1, $2, 'x', '99', 'evil', null, null, '{}', 'x', null, null)", [id, alice]),
+    ).catch((e) => e);
+    expect(asAlice.code).toBe("42501");
+    await db.pool.query("delete from social_accounts where id = $1", [id]);
+  });
+
   it("creates the profile row from the auth user, with the signup timezone", async () => {
     const { rows } = await db.pool.query("select email, timezone from users where id = $1", [alice]);
     expect(rows[0]).toEqual({ email: "alice@example.com", timezone: "Europe/London" });
