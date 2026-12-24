@@ -9,6 +9,7 @@ const IG = "11111111-1111-4111-8111-111111111111";
 const X = "22222222-2222-4222-8222-222222222222";
 const MEDIA = "33333333-3333-4333-8333-333333333333";
 const POST = "44444444-4444-4444-8444-444444444444";
+const SLOT = "55555555-5555-4555-8555-555555555555";
 
 const account = (id: string, platform: "instagram" | "x", username: string): SocialAccountRow => ({
   id,
@@ -33,7 +34,7 @@ function setup(extra: Record<string, Record<string, unknown>[]> = {}) {
     {
       social_accounts: [account(IG, "instagram", "shop_ig"), account(X, "x", "shop_x")] as never,
       media: [jpeg],
-      posting_slots: [{ id: "s1", time_of_day: "09:00:00", weekdays: [1, 2, 3, 4, 5, 6, 7], active: true }],
+      posting_slots: [{ id: SLOT, time_of_day: "09:00:00", weekdays: [1, 2, 3, 4, 5, 6, 7], active: true }],
       post_targets: [],
       usage_events: [],
       ...extra,
@@ -120,7 +121,7 @@ describe("MCP server", () => {
     const { data } = await call("get_overview");
     expect(data.timezone).toBe("Asia/Kolkata");
     expect(data.post_targets_by_status).toEqual({ scheduled: 2, failed: 1 });
-    expect(data.posting_slots).toEqual([{ time: "09:00", weekdays: [1, 2, 3, 4, 5, 6, 7], active: true }]);
+    expect(data.posting_slots).toEqual([{ id: SLOT, time: "09:00", weekdays: [1, 2, 3, 4, 5, 6, 7], active: true }]);
     expect(data.rules.x.text_max_weighted_chars).toBe(280);
     expect(data.rules.instagram.caption_max_chars).toBe(2200);
   });
@@ -179,6 +180,75 @@ describe("MCP server", () => {
       expect(result.text).toMatch(reason);
     }
     expect(rpcCalls).toHaveLength(0);
+  });
+
+  it("lists posting slots with their ids", async () => {
+    const { data } = await server(setup().ctx).call("list_posting_slots");
+    expect(data).toEqual({ timezone: "Asia/Kolkata", slots: [{ id: SLOT, time: "09:00", weekdays: [1, 2, 3, 4, 5, 6, 7], active: true }] });
+  });
+
+  it("adds a posting slot for the signed-in user, every day unless told otherwise", async () => {
+    const { ctx, calls } = setup();
+    const { call } = server(ctx);
+    expect((await call("add_posting_slot", { time: "6:30 PM" })).isError).toBe(false);
+    expect((await call("add_posting_slot", { time: "09:00", weekdays: [5, 1, 1, 3] })).isError).toBe(false);
+    const inserts = calls.filter((c) => c.table === "posting_slots" && c.method === "insert").map((c) => c.args[0]);
+    expect(inserts).toEqual([
+      { user_id: "u1", time_of_day: "18:30:00", weekdays: [1, 2, 3, 4, 5, 6, 7] },
+      { user_id: "u1", time_of_day: "09:00:00", weekdays: [1, 3, 5] },
+    ]);
+  });
+
+  it("refuses a slot time or weekday that makes no sense and writes nothing", async () => {
+    const { ctx, calls } = setup();
+    const { call } = server(ctx);
+    const bad = await call("add_posting_slot", { time: "25:00" });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/09:00/);
+    const days = await call("add_posting_slot", { time: "09:00", weekdays: [0, 8] });
+    expect(days.raw.error ?? days.raw.result?.isError).toBeTruthy();
+    const empty = await call("update_posting_slot", { slot_id: SLOT });
+    expect(empty.text).toMatch(/at least one/);
+    expect(calls.filter((c) => ["insert", "update", "delete"].includes(c.method))).toHaveLength(0);
+  });
+
+  it("changes and removes a posting slot by id", async () => {
+    const { ctx, calls } = setup();
+    const { call } = server(ctx);
+    const changed = await call("update_posting_slot", { slot_id: SLOT, time: "7am", active: false });
+    expect(changed.isError).toBe(false);
+    expect(calls.find((c) => c.method === "update")?.args[0]).toEqual({ time_of_day: "07:00:00", active: false });
+    const removed = await call("remove_posting_slot", { slot_id: SLOT });
+    expect(removed.data).toEqual({ removed: SLOT });
+    const filters = calls.filter((c) => c.table === "posting_slots" && c.method === "eq").map((c) => c.args);
+    expect(filters).toEqual([["id", SLOT], ["id", SLOT]]);
+  });
+
+  it("says so when the slot to change or remove does not exist", async () => {
+    const { call } = server(setup({ posting_slots: [] }).ctx);
+    for (const [name, args] of [["update_posting_slot", { slot_id: SLOT, active: true }], ["remove_posting_slot", { slot_id: SLOT }]] as const) {
+      const result = await call(name, args);
+      expect(result.isError).toBe(true);
+      expect(result.text).toMatch(/does not exist/);
+    }
+  });
+
+  it("hands out an upload URL in the user's folder and points at the Media page", async () => {
+    process.env.APP_URL = "https://app.example/";
+    const signed: string[] = [];
+    const { ctx } = setup();
+    const withStorage: AgentContext = {
+      ...ctx,
+      supabase: {
+        storage: { from: () => ({ createSignedUploadUrl: async (p: string) => (signed.push(p), { data: { signedUrl: `https://storage.example/${p}?token=t`, token: "t", path: p }, error: null }) }) },
+      } as never,
+    };
+    const { data } = await server(withStorage).call("create_upload_url", { filename: "../../My Photo.JPG" });
+    expect(signed).toHaveLength(1);
+    expect(signed[0]).toMatch(/^u1\/[0-9a-f-]{36}\/My_Photo\.JPG$/);
+    expect(data.upload_id).toBe(signed[0].slice(3));
+    expect(data.upload_url).toContain(signed[0]);
+    expect(data).toMatchObject({ method: "PUT", expires_in_minutes: 120, max_mb: 50, media_page_url: "https://app.example/media" });
   });
 
   it("rejects arguments that do not fit the schema", async () => {

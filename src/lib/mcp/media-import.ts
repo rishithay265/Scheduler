@@ -67,13 +67,21 @@ export async function downloadPublicFile(
   }
 }
 
-export function importFilename(given: string | undefined, url: URL, mimeType: string): string {
+/** Strips path tricks and odd characters out of a file name. May return an empty string. */
+export function cleanFilename(name: string): string {
+  return name.trim().normalize("NFKD").replace(/[^\w.\-]+/g, "_").replace(/_+/g, "_").replace(/^[_.]+/, "").slice(-120);
+}
+
+/** Makes a file name end in the extension that matches its real type. */
+export function withExtensionFor(name: string, mimeType: string): string {
   const ext = EXTENSION[mimeType];
-  let name = (given ?? decodeURIComponent(url.pathname.split("/").pop() ?? "")).trim();
-  name = name.normalize("NFKD").replace(/[^\w.\-]+/g, "_").replace(/_+/g, "_").replace(/^[_.]+/, "").slice(-120);
-  if (!name) name = `import-${Date.now()}`;
   const hasRightExt = new RegExp(`\\.(${ext}${ext === "jpg" ? "|jpeg" : ""})$`, "i").test(name);
   return hasRightExt ? name : `${name.replace(/\.[a-z0-9]{1,5}$/i, "")}.${ext}`;
+}
+
+export function importFilename(given: string | undefined, url: URL, mimeType: string): string {
+  const name = cleanFilename(given ?? decodeURIComponent(url.pathname.split("/").pop() ?? "")) || `import-${Date.now()}`;
+  return withExtensionFor(name, mimeType);
 }
 
 /** Fetches a file from a URL into the user's media library. */

@@ -149,6 +149,12 @@ Sign-in is OAuth 2.1, handled by your Supabase project's OAuth server, which is 
 | `list_accounts` | Connected Instagram and X accounts and their state |
 | `list_media` | The media library |
 | `import_media_from_url` | Bring an image or video in from a public https URL (50 MB limit) |
+| `create_upload_url` | Step 1 of a direct upload: a one-time URL the agent sends the file's bytes to with PUT |
+| `finish_upload` | Step 2: check the uploaded file and add it to the media library |
+| `list_posting_slots` | The recurring posting slots, with ids |
+| `add_posting_slot` | Add a slot at a time of day, on chosen weekdays |
+| `update_posting_slot` | Change a slot's time or days, or switch it off and on |
+| `remove_posting_slot` | Delete a slot |
 | `create_post` | A draft or scheduled post for one or more accounts, with per-account captions |
 | `update_post` | Change a post that has not been published |
 | `list_posts` | Posts by status or scheduled range, with live links and errors |
@@ -160,6 +166,8 @@ Sign-in is OAuth 2.1, handled by your Supabase project's OAuth server, which is 
 | `retry_failed_target` | Send a failed post back to be published |
 
 Times without an offset are read in the user's timezone. Tools never publish directly: they schedule, and the worker publishes.
+
+A direct upload goes straight from the agent to Supabase Storage through a signed URL that lasts two hours, so the file never passes through the web app and its size is not bound by the host's request limit. `finish_upload` reads the real type from the file's bytes and removes anything that is not an accepted image or video. An agent that cannot send HTTP requests, such as a chat app on a phone, gets the address of the Media page instead, where the user adds files in the browser.
 
 ## Tests
 
@@ -182,7 +190,7 @@ They cover CSV validation, timezone conversion, slot filling, two workers claimi
 ```
 src/app            pages, server actions, OAuth routes, /mcp, consent page
 src/lib            shared logic: time, slots, CSV, validation, crypto, platform clients
-src/lib/mcp        MCP tools, token check, URL media import
+src/lib/mcp        MCP tools, token check, URL media import, direct upload
 worker             the publishing worker (claim, publish, reconcile, tokens, alerts)
 supabase/migrations  schema, row-level security, functions
 docs/platform-limits.md  the platform rules, with sources

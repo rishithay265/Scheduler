@@ -13,10 +13,12 @@ import {
   type OpResult,
   type SaveSchedule,
 } from "../post-ops";
-import { parseWhen, utcToLocal } from "../time";
-import type { MediaRow, PostWithRelations, SocialAccountRow, TargetStatus } from "../types";
+import { serverEnv } from "../env";
+import { parseTime, parseWhen, utcToLocal } from "../time";
+import type { MediaRow, PostWithRelations, SlotRow, SocialAccountRow, TargetStatus } from "../types";
 import type { AgentContext } from "./context";
 import { importMediaFromUrl, MAX_IMPORT_BYTES } from "./media-import";
+import { createUploadUrl, finishUpload, UPLOAD_URL_MINUTES, UploadError } from "./media-upload";
 
 // The tools an AI agent gets. Each one runs as the signed-in user through a
 // Supabase client that carries their token, so an agent can only see and
@@ -94,6 +96,30 @@ export function presentPost(post: PostWithRelations, accounts: SocialAccountRow[
   };
 }
 
+export function presentSlot(s: SlotRow) {
+  return { id: s.id, time: s.time_of_day.slice(0, 5), weekdays: s.weekdays, active: s.active };
+}
+
+const WEEKDAYS_HELP = "ISO weekdays: 1 is Monday, 7 is Sunday.";
+const weekdaysField = z.array(z.number().int().min(1).max(7)).min(1).max(7);
+
+function slotTime(input: string): string {
+  const t = parseTime(input);
+  if (!t) throw new ToolError('Give the time as 24-hour "09:00" or 12-hour "6:30 PM".');
+  return `${String(t.hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}:00`;
+}
+
+const sortedDays = (days: number[]) => [...new Set(days)].sort((a, b) => a - b);
+
+/** Where the user can add files themselves, in a browser. */
+function mediaPageUrl(): string | null {
+  try {
+    return `${serverEnv.appUrl}/media`;
+  } catch {
+    return null;
+  }
+}
+
 type Tool<S extends z.ZodType> = {
   name: string;
   title: string;
@@ -164,7 +190,7 @@ export const TOOLS = [
         now_utc: now.toISOString(),
         now_local: local(now.toISOString(), user.timezone),
         accounts: accounts.map((a) => ({ ...presentAccount(a), published_last_24h: usage[a.id] ?? 0 })),
-        posting_slots: slots.map((s) => ({ time: s.time_of_day.slice(0, 5), weekdays: s.weekdays, active: s.active })),
+        posting_slots: slots.map(presentSlot),
         post_targets_by_status: counts,
         rules: {
           instagram: {
@@ -182,7 +208,10 @@ export const TOOLS = [
         notes: [
           "Times you pass without an offset are read in the user's timezone.",
           "Scheduling does not publish. A background worker publishes each post within about a minute of its time.",
+          'Schedule "next_slot" needs at least one active posting slot. Add one with add_posting_slot.',
+          "To bring in a file: import_media_from_url for a public link, create_upload_url to send the bytes yourself, or ask the user to add it on the Media page of the web app and then call list_media.",
         ],
+        media_page_url: mediaPageUrl(),
       };
     },
   }),
@@ -224,6 +253,116 @@ export const TOOLS = [
       } catch (e) {
         throw new ToolError(e instanceof Error ? e.message : "The file could not be imported.");
       }
+    },
+  }),
+
+  tool({
+    name: "create_upload_url",
+    title: "Start a direct file upload",
+    description: `Step 1 of 2 for uploading a file you hold, with no public link needed. Returns a one-time URL: send the file's raw bytes to it with HTTP PUT (for example \`curl -X PUT -H "Content-Type: image/jpeg" --data-binary @photo.jpg "<url>"\`), then call finish_upload with the upload_id. The URL works for ${UPLOAD_URL_MINUTES} minutes and takes JPEG, PNG, GIF, WebP, MP4 and MOV up to ${MAX_IMPORT_BYTES / 1024 / 1024} MB. If you cannot send HTTP requests yourself, give the user the media_page_url from the answer: files they add there show up in list_media.`,
+    input: z.object({ filename: z.string().min(1).max(120).describe('The file\'s name, for example "launch-photo.jpg".') }),
+    async run(args, ctx) {
+      const upload = await createUploadUrl(ctx, args);
+      return {
+        upload_id: upload.uploadId,
+        upload_url: upload.url,
+        method: "PUT",
+        body: "the file's raw bytes",
+        expires_in_minutes: UPLOAD_URL_MINUTES,
+        max_mb: MAX_IMPORT_BYTES / 1024 / 1024,
+        next: "After the PUT succeeds, call finish_upload with this upload_id to get the media id.",
+        media_page_url: mediaPageUrl(),
+      };
+    },
+  }),
+
+  tool({
+    name: "finish_upload",
+    title: "Finish a direct file upload",
+    description:
+      "Step 2 of 2. Checks the file that was sent to an upload URL and adds it to the media library. Returns the media id to use in create_post. The real file type is read from the file itself.",
+    input: z.object({ upload_id: z.string().max(200).describe("The upload_id from create_upload_url.") }),
+    async run(args, ctx) {
+      try {
+        return { media: presentMedia(await finishUpload(ctx, { uploadId: args.upload_id })) };
+      } catch (e) {
+        if (e instanceof UploadError) throw new ToolError(e.message);
+        throw e;
+      }
+    },
+  }),
+
+  tool({
+    name: "list_posting_slots",
+    title: "List posting slots",
+    description:
+      'The user\'s recurring posting slots, for example 09:00 and 18:00 every day. A post saved with schedule "next_slot" takes the next free active slot. Times are wall-clock in the user\'s timezone.',
+    input: z.object({}),
+    readOnly: true,
+    async run(_args, { supabase, user }) {
+      return { timezone: user.timezone, slots: (await getSlots(supabase)).map(presentSlot) };
+    },
+  }),
+
+  tool({
+    name: "add_posting_slot",
+    title: "Add a posting slot",
+    description: `Adds a recurring time of day that "next_slot" posts fill in order. Each time of day can exist once. ${WEEKDAYS_HELP}`,
+    input: z.object({
+      time: z.string().max(12).describe('Time of day in the user\'s timezone, "09:00" or "6:30 PM".'),
+      weekdays: weekdaysField.optional().describe(`Days the slot applies to. Defaults to every day. ${WEEKDAYS_HELP}`),
+    }),
+    async run(args, { supabase, user }) {
+      const { data, error } = await supabase
+        .from("posting_slots")
+        .insert({ user_id: user.id, time_of_day: slotTime(args.time), weekdays: sortedDays(args.weekdays ?? [1, 2, 3, 4, 5, 6, 7]) })
+        .select("id, time_of_day, weekdays, active")
+        .single();
+      if (error) {
+        if (error.code === "23505") throw new ToolError("There is already a slot at that time. Change it with update_posting_slot.");
+        throw new Error(error.message);
+      }
+      return { slot: presentSlot(data as SlotRow), timezone: user.timezone };
+    },
+  }),
+
+  tool({
+    name: "update_posting_slot",
+    title: "Change a posting slot",
+    description: "Changes a slot's time or days, or switches it off and on. Fields you leave out keep their value. Posts that already have a time keep it.",
+    input: z.object({
+      slot_id: uuid.describe("The id from list_posting_slots."),
+      time: z.string().max(12).optional().describe('New time of day, "09:00" or "6:30 PM".'),
+      weekdays: weekdaysField.optional().describe(WEEKDAYS_HELP),
+      active: z.boolean().optional().describe("false keeps the slot but stops new posts from taking it."),
+    }),
+    async run(args, { supabase, user }) {
+      const patch: Record<string, unknown> = {};
+      if (args.time !== undefined) patch.time_of_day = slotTime(args.time);
+      if (args.weekdays) patch.weekdays = sortedDays(args.weekdays);
+      if (args.active !== undefined) patch.active = args.active;
+      if (Object.keys(patch).length === 0) throw new ToolError("Give at least one of time, weekdays or active.");
+      const { data, error } = await supabase.from("posting_slots").update(patch).eq("id", args.slot_id).select("id, time_of_day, weekdays, active").maybeSingle();
+      if (error) {
+        if (error.code === "23505") throw new ToolError("There is already a slot at that time.");
+        throw new Error(error.message);
+      }
+      if (!data) throw new ToolError("That slot does not exist.");
+      return { slot: presentSlot(data as SlotRow), timezone: user.timezone };
+    },
+  }),
+
+  tool({
+    name: "remove_posting_slot",
+    title: "Remove a posting slot",
+    description: "Deletes a posting slot. Posts that already took a time from it keep that time.",
+    input: z.object({ slot_id: uuid.describe("The id from list_posting_slots.") }),
+    destructive: true,
+    async run(args, { supabase }) {
+      const { data, error } = await supabase.from("posting_slots").delete().eq("id", args.slot_id).select("id").maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) throw new ToolError("That slot does not exist.");
+      return { removed: args.slot_id };
     },
   }),
 
@@ -430,7 +569,7 @@ export const TOOLS = [
 ];
 
 export const SERVER_INSTRUCTIONS =
-  "Scheduler plans and publishes posts to the user's connected Instagram and X accounts. Call get_overview first for the timezone, accounts and platform rules. Create posts with create_post, attach media by id (import_media_from_url brings a file in), then check results with list_posts or get_post. Scheduling does not publish at once: a worker publishes each post at its time and records the live link or the error.";
+  "Scheduler plans and publishes posts to the user's connected Instagram and X accounts. Call get_overview first for the timezone, accounts, posting slots and platform rules. Bring media in with import_media_from_url (a public link) or create_upload_url then finish_upload (a file you hold); the user can also add files on the web app's Media page. Create posts with create_post and attach media by id. Posting slots are recurring times of day: manage them with add_posting_slot, update_posting_slot and remove_posting_slot, and use schedule next_slot to fill them in order. Check results with list_posts or get_post. Scheduling does not publish at once: a worker publishes each post at its time and records the live link or the error.";
 
 /** Registers every tool on an MCP server. `resolve` turns the request's token into a user context. */
 export function registerTools(server: McpServer, resolve: (auth: AuthInfo | undefined) => Promise<AgentContext>): void {
