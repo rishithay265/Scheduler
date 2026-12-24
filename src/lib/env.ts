@@ -40,9 +40,6 @@ export const serverEnv = {
   get instagramAppSecret() {
     return required("INSTAGRAM_APP_SECRET", process.env.INSTAGRAM_APP_SECRET);
   },
-  get mockAccountsEnabled() {
-    return process.env.ENABLE_MOCK_ACCOUNTS === "true";
-  },
   isConfigured(platform: "x" | "instagram") {
     return platform === "x"
       ? Boolean(process.env.X_CLIENT_ID && process.env.X_CLIENT_SECRET)

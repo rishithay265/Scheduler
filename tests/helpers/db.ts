@@ -66,7 +66,6 @@ export async function createAccount(
   userId: string,
   platform: "instagram" | "x",
   opts: {
-    mock?: boolean;
     username?: string;
     accessToken?: string;
     refreshToken?: string | null;
@@ -77,24 +76,22 @@ export async function createAccount(
 ): Promise<TestAccount> {
   const username = opts.username ?? `${platform}_${randomBytes(3).toString("hex")}`;
   const { rows } = await pool.query(
-    `insert into social_accounts (user_id, platform, platform_user_id, username, is_mock, status, access_expires_at)
-     values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-    [userId, platform, `pid_${randomBytes(4).toString("hex")}`, username, opts.mock ?? false, opts.status ?? "active", opts.expiresAt ?? null],
+    `insert into social_accounts (user_id, platform, platform_user_id, username, status, access_expires_at)
+     values ($1, $2, $3, $4, $5, $6) returning id`,
+    [userId, platform, `pid_${randomBytes(4).toString("hex")}`, username, opts.status ?? "active", opts.expiresAt ?? null],
   );
   const id = rows[0].id as string;
-  if (!opts.mock) {
-    await pool.query(
-      `insert into social_account_tokens (account_id, access_token_enc, refresh_token_enc, access_expires_at, access_issued_at)
-       values ($1, $2, $3, $4, $5)`,
-      [
-        id,
-        encrypt(opts.accessToken ?? "access-1", id, TEST_KEY),
-        opts.refreshToken === null ? null : encrypt(opts.refreshToken ?? "refresh-1", id, TEST_KEY),
-        opts.expiresAt === undefined ? new Date(Date.now() + 3600_000) : opts.expiresAt,
-        opts.issuedAt ?? new Date(),
-      ],
-    );
-  }
+  await pool.query(
+    `insert into social_account_tokens (account_id, access_token_enc, refresh_token_enc, access_expires_at, access_issued_at)
+     values ($1, $2, $3, $4, $5)`,
+    [
+      id,
+      encrypt(opts.accessToken ?? "access-1", id, TEST_KEY),
+      opts.refreshToken === null ? null : encrypt(opts.refreshToken ?? "refresh-1", id, TEST_KEY),
+      opts.expiresAt === undefined ? new Date(Date.now() + 3600_000) : opts.expiresAt,
+      opts.issuedAt ?? new Date(),
+    ],
+  );
   return { id, userId, platform, username };
 }
 

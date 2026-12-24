@@ -6,7 +6,7 @@ import { useState } from "react";
 import { createBulkPosts, registerMedia } from "@/app/(app)/actions";
 import { Dropzone } from "@/components/dropzone";
 import { Thumb } from "@/components/post-editor";
-import { Badge, Button, Card, Input, Notice, PlatformIcon } from "@/components/ui";
+import { Button, Card, Input, Notice, PlatformIcon } from "@/components/ui";
 import { MAX_BULK_FILES } from "@/lib/platforms/limits";
 import { createClient } from "@/lib/supabase/client";
 import type { SocialAccountRow } from "@/lib/types";
@@ -129,7 +129,6 @@ export function BulkFiles({ userId, accounts, hasSlots }: Props) {
                           onChange={() => setAccountIds((p) => (p.includes(a.id) ? p.filter((x) => x !== a.id) : [...p, a.id]))}
                         />
                         <PlatformIcon platform={a.platform} /> @{a.username}
-                        {a.is_mock ? <Badge tone="warn">Mock</Badge> : null}
                       </label>
                     </li>
                   ))}

@@ -314,7 +314,6 @@ export function PostEditor({ userId, timezone, accounts, library: initialLibrary
                       <input type="checkbox" checked={accountIds.includes(a.id)} disabled={locked} onChange={() => toggleAccount(a.id)} className="size-4" />
                       <PlatformIcon platform={a.platform} />
                       <span className="min-w-0 flex-1 truncate">@{a.username}</span>
-                      {a.is_mock ? <Badge tone="warn">Mock</Badge> : null}
                       {a.status !== "active" ? <Badge tone="bad">Reconnect</Badge> : null}
                       {target ? <StatusBadge status={target.status} /> : null}
                     </label>

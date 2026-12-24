@@ -39,7 +39,6 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
           x: `limit ${X_LIMITS.postsPer15Min} per 15 minutes`,
         }}
         configured={{ instagram: serverEnv.isConfigured("instagram"), x: serverEnv.isConfigured("x") }}
-        mockEnabled={serverEnv.mockAccountsEnabled}
         timezone={user.timezone}
       />
     </>

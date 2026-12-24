@@ -7,8 +7,6 @@ import { parseCsv, type CsvAccount, type CsvMedia, type CsvResult } from "@/lib/
 import { getAccounts, getMedia, getOccupied, getPost, getSlots, toSlot } from "@/lib/data";
 import { ACCEPTED_UPLOAD_MIME, MAX_BULK_FILES, mediaKindFromMime } from "@/lib/platforms/limits";
 import { fillSlots } from "@/lib/slots";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { serverEnv } from "@/lib/env";
 import { isValidTimezone, localToUtc, moveToLocalDate, parseDate, parseTime } from "@/lib/time";
 import type { MediaRow, SocialAccountRow } from "@/lib/types";
 import { hasErrors, validateTarget, type MediaInfo } from "@/lib/validation";
@@ -568,29 +566,6 @@ export async function disconnectAccount(id: string): Promise<ActionResult> {
   const { supabase } = await requireUser();
   const { error } = await supabase.from("social_accounts").delete().eq("id", id);
   if (error) return fail(friendly(error.message));
-  refresh();
-  return ok(null);
-}
-
-/**
- * A mock account publishes nowhere. It exists so the whole pipeline can be
- * exercised without platform keys, and it is labelled as a mock everywhere.
- */
-export async function addMockAccount(platform: "instagram" | "x"): Promise<ActionResult> {
-  if (!serverEnv.mockAccountsEnabled) return fail("Mock accounts are turned off. Set ENABLE_MOCK_ACCOUNTS=true.");
-  if (platform !== "instagram" && platform !== "x") return fail("Unknown platform.");
-  const { user } = await requireUser();
-  const admin = createAdminClient();
-  const suffix = Math.random().toString(36).slice(2, 7);
-  const { error } = await admin.from("social_accounts").insert({
-    user_id: user.id,
-    platform,
-    platform_user_id: `mock_${suffix}`,
-    username: `mock_${platform}_${suffix}`,
-    display_name: `Mock ${platform === "x" ? "X" : "Instagram"} account`,
-    is_mock: true,
-  });
-  if (error) return fail(error.message);
   refresh();
   return ok(null);
 }

@@ -21,7 +21,6 @@ export type SocialAccountRow = {
   avatar_url: string | null;
   status: AccountStatus;
   status_reason: string | null;
-  is_mock: boolean;
   access_expires_at: string | null;
   last_refreshed_at: string | null;
   rate_limited_until: string | null;
@@ -110,7 +109,7 @@ export const TARGET_COLUMNS =
   "id, post_id, user_id, account_id, platform, caption_override, status, scheduled_at, timezone, attempt_count, next_attempt_at, platform_post_id, platform_post_url, published_at, error_kind, last_error_code, last_error_message, updated_at";
 
 export const ACCOUNT_COLUMNS =
-  "id, user_id, platform, platform_user_id, username, display_name, avatar_url, status, status_reason, is_mock, access_expires_at, last_refreshed_at, rate_limited_until, connected_at";
+  "id, user_id, platform, platform_user_id, username, display_name, avatar_url, status, status_reason, access_expires_at, last_refreshed_at, rate_limited_until, connected_at";
 
 export const MEDIA_COLUMNS =
   "id, user_id, storage_path, filename, mime_type, kind, size_bytes, width, height, duration_ms, created_at";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { addMockAccount, disconnectAccount } from "@/app/(app)/actions";
+import { disconnectAccount } from "@/app/(app)/actions";
 import { Badge, Button, Card, Notice, PlatformIcon, buttonClass } from "@/components/ui";
 import { PLATFORM_LABEL, PLATFORMS, type Platform } from "@/lib/platforms/limits";
 import { formatInZone } from "@/lib/time";
@@ -12,11 +12,10 @@ type Props = {
   usage: Record<string, number>;
   limits: Record<Platform, string>;
   configured: Record<Platform, boolean>;
-  mockEnabled: boolean;
   timezone: string;
 };
 
-export function AccountsList({ accounts, usage, limits, configured, mockEnabled, timezone }: Props) {
+export function AccountsList({ accounts, usage, limits, configured, timezone }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -40,9 +39,6 @@ export function AccountsList({ accounts, usage, limits, configured, mockEnabled,
                 <PlatformIcon platform={platform} className="size-4" /> {PLATFORM_LABEL[platform]}
               </h2>
               <div className="flex gap-2">
-                {mockEnabled ? (
-                  <Button size="sm" disabled={pending} onClick={() => act(() => addMockAccount(platform))}>Add mock account</Button>
-                ) : null}
                 {configured[platform] ? (
                   <a href={`/api/oauth/${platform}/start`} className={buttonClass("primary", "sm")}>
                     Connect {platform === "x" ? "an X" : "an Instagram"} account
@@ -77,18 +73,17 @@ export function AccountsList({ accounts, usage, limits, configured, mockEnabled,
                     <div className="min-w-0 flex-1">
                       <p className="flex flex-wrap items-center gap-2 font-medium">
                         @{a.username}
-                        {a.is_mock ? <Badge tone="warn">Mock, publishes nowhere</Badge> : null}
                         {a.status === "active" ? <Badge tone="good">Connected</Badge> : <Badge tone="bad">Needs reconnecting</Badge>}
                       </p>
                       <p className="mt-0.5 text-xs text-muted">
                         {usage[a.id] ?? 0} published in the last 24 hours ({limits[platform]})
-                        {a.access_expires_at && !a.is_mock
+                        {a.access_expires_at
                           ? ` · token ${platform === "x" ? "refreshes" : "expires"} ${formatInZone(a.access_expires_at, timezone, "d LLL yyyy, HH:mm")}`
                           : ""}
                       </p>
                       {a.status !== "active" && a.status_reason ? <p className="mt-0.5 text-xs text-red-700">{a.status_reason}</p> : null}
                     </div>
-                    {a.status !== "active" && configured[platform] && !a.is_mock ? (
+                    {a.status !== "active" && configured[platform] ? (
                       <a href={`/api/oauth/${platform}/start`} className={buttonClass("primary", "sm")}>Reconnect</a>
                     ) : null}
                     <Button
