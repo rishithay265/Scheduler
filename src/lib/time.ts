@@ -73,6 +73,28 @@ export function localToUtc(date: DateParts, time: TimeParts, tz: string): LocalT
   return { ok: true, utc: dt.toJSDate(), ambiguous: false };
 }
 
+export type ParsedWhen = { ok: true; utc: Date } | { ok: false; error: string };
+
+/**
+ * Reads a time written by a person or an agent. With an offset or a Z
+ * ("2027-01-05T09:00:00+05:30") it is an exact instant. Without one
+ * ("2027-01-05 09:00") it is wall-clock time in `tz`.
+ */
+export function parseWhen(input: string, tz: string): ParsedWhen {
+  const text = input.trim();
+  if (/(z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    const dt = DateTime.fromISO(text.replace(" ", "T"), { setZone: true });
+    if (!dt.isValid) return { ok: false, error: `"${input}" is not a valid ISO 8601 time` };
+    return { ok: true, utc: dt.toJSDate() };
+  }
+  const m = text.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/);
+  const date = m ? parseDate(m[1]) : null;
+  const time = m ? parseTime(m[2]) : null;
+  if (!date || !time) return { ok: false, error: `"${input}" is not a time. Use "YYYY-MM-DD HH:mm" or ISO 8601 with an offset` };
+  const r = localToUtc(date, time, tz);
+  return r.ok ? { ok: true, utc: r.utc } : r;
+}
+
 export function utcToLocal(utc: Date | string, tz: string): DateTime {
   const d = typeof utc === "string" ? DateTime.fromISO(utc, { zone: "utc" }) : DateTime.fromJSDate(utc, { zone: "utc" });
   return d.setZone(isValidTimezone(tz) ? tz : "UTC");

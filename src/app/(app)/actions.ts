@@ -4,12 +4,22 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { parseCsv, type CsvAccount, type CsvMedia, type CsvResult } from "@/lib/csv";
-import { getAccounts, getMedia, getOccupied, getPost, getSlots, toSlot } from "@/lib/data";
+import { getAccounts, getMedia, getOccupied, getSlots, toSlot } from "@/lib/data";
 import { ACCEPTED_UPLOAD_MIME, MAX_BULK_FILES, mediaKindFromMime } from "@/lib/platforms/limits";
 import { fillSlots } from "@/lib/slots";
 import { isValidTimezone, localToUtc, moveToLocalDate, parseDate, parseTime } from "@/lib/time";
-import type { MediaRow, SocialAccountRow } from "@/lib/types";
-import { hasErrors, validateTarget, type MediaInfo } from "@/lib/validation";
+import type { MediaRow } from "@/lib/types";
+import {
+  deletePostsOp,
+  duplicatePostsOp,
+  friendly,
+  retryTargetOp,
+  savePostOp,
+  setPostsStatusOp,
+  toMediaInfo,
+  type SaveSchedule,
+} from "@/lib/post-ops";
+import { hasErrors, validateTarget } from "@/lib/validation";
 
 export type ActionResult<T = null> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -21,23 +31,6 @@ const uuids = z.array(uuid).min(1).max(500);
 function refresh() {
   revalidatePath("/", "layout");
 }
-
-function friendly(message: string): string {
-  if (/being published right now/.test(message)) return "One of these posts is being published right now. Try again in a minute.";
-  if (/published post cannot be changed/.test(message)) return "A published post cannot be changed.";
-  if (/violates foreign key constraint "post_media_media_id/.test(message)) return "That file is used by a post. Remove it from the post first.";
-  return message;
-}
-
-const toMediaInfo = (m: MediaRow): MediaInfo => ({
-  filename: m.filename,
-  mimeType: m.mime_type,
-  kind: m.kind,
-  sizeBytes: m.size_bytes,
-  width: m.width,
-  height: m.height,
-  durationMs: m.duration_ms,
-});
 
 // ---------------------------------------------------------------------------
 // posts
@@ -60,95 +53,42 @@ export async function savePost(input: SavePostInput): Promise<ActionResult<{ id:
   const parsed = savePostSchema.safeParse(input);
   if (!parsed.success) return fail("That post could not be read. Reload the page and try again.");
   const data = parsed.data;
-  const { supabase, user } = await requireUser();
+  const ctx = await requireUser();
 
-  const [accounts, existing] = await Promise.all([
-    getAccounts(supabase),
-    data.id ? getPost(supabase, data.id) : Promise.resolve(null),
-  ]);
-  if (data.id && !existing) return fail("That post no longer exists.");
-
-  const chosen: { account: SocialAccountRow; captionOverride: string | null }[] = [];
-  for (const t of data.targets) {
-    const account = accounts.find((a) => a.id === t.accountId);
-    if (!account) return fail("One of the selected accounts is no longer connected.");
-    chosen.push({ account, captionOverride: t.captionOverride });
-  }
-
-  let media: MediaRow[] = [];
-  if (data.mediaIds.length > 0) {
-    const { data: rows, error } = await supabase.from("media").select("*").in("id", data.mediaIds);
-    if (error) return fail(error.message);
-    const byId = new Map((rows as MediaRow[]).map((m) => [m.id, m]));
-    media = data.mediaIds.map((id) => byId.get(id)).filter((m): m is MediaRow => Boolean(m));
-    if (media.length !== data.mediaIds.length) return fail("One of the selected files no longer exists.");
-  }
-
-  const scheduling = data.schedule.mode !== "draft";
-  if (scheduling) {
-    if (chosen.length === 0) return fail("Pick at least one account to schedule to.");
-    const infos = media.map(toMediaInfo);
-    for (const { account, captionOverride } of chosen) {
-      const issues = validateTarget(account.platform, captionOverride ?? data.caption, infos);
-      if (hasErrors(issues)) {
-        return fail(`@${account.username}: ${issues.find((i) => i.level === "error")!.message}`);
-      }
-    }
-  }
-
-  const now = new Date();
-  let scheduledAt: string | null = null;
+  // The form sends a wall-clock date and time in the user's timezone.
+  let schedule: SaveSchedule;
   if (data.schedule.mode === "slot") {
-    const [slots, occupied] = await Promise.all([getSlots(supabase), getOccupied(supabase, now, data.id ? [data.id] : [])]);
-    const [when] = fillSlots({
-      slots: slots.map(toSlot),
-      timezone: user.timezone,
-      now,
-      occupied,
-      items: [{ accountIds: chosen.map((c) => c.account.id) }],
-    });
-    if (!when) return fail("No free posting slot. Add slots in Settings.");
-    scheduledAt = when.toISOString();
+    schedule = { mode: "slot" };
   } else if (data.schedule.date || data.schedule.time) {
     const d = parseDate(data.schedule.date ?? "");
     const t = parseTime(data.schedule.time ?? "");
     if (!d || !t) return fail("Enter both a date and a time.");
-    const r = localToUtc(d, t, user.timezone);
+    const r = localToUtc(d, t, ctx.user.timezone);
     if (!r.ok) return fail(r.error);
-    if (scheduling && r.utc.getTime() <= now.getTime()) return fail("That time is in the past.");
-    scheduledAt = r.utc.toISOString();
+    schedule = { mode: data.schedule.mode, at: r.utc };
   } else if (data.schedule.mode === "at") {
     return fail("Enter both a date and a time.");
+  } else {
+    schedule = { mode: "draft" };
   }
 
-  const status = scheduling ? "scheduled" : "draft";
-  const payload = [
-    {
-      id: data.id,
-      caption: data.caption,
-      source: "manual",
-      media_ids: data.mediaIds,
-      targets: chosen.map(({ account, captionOverride }) => ({
-        account_id: account.id,
-        caption_override: captionOverride,
-        status,
-        scheduled_at: scheduledAt,
-        timezone: user.timezone,
-      })),
-    },
-  ];
-  const { data: ids, error } = await supabase.rpc("save_posts", { payload });
-  if (error) return fail(friendly(error.message));
+  const result = await savePostOp(ctx, {
+    id: data.id,
+    caption: data.caption,
+    mediaIds: data.mediaIds,
+    targets: data.targets,
+    schedule,
+  });
+  if (!result.ok) return result;
   refresh();
-  return ok({ id: (ids as string[])[0] });
+  return ok({ id: result.data.id });
 }
 
 export async function deletePosts(ids: string[]): Promise<ActionResult> {
   const parsed = uuids.safeParse(ids);
   if (!parsed.success) return fail("Nothing selected.");
-  const { supabase } = await requireUser();
-  const { error } = await supabase.from("posts").delete().in("id", parsed.data);
-  if (error) return fail(friendly(error.message));
+  const result = await deletePostsOp(await requireUser(), parsed.data);
+  if (!result.ok) return result;
   refresh();
   return ok(null);
 }
@@ -156,11 +96,9 @@ export async function deletePosts(ids: string[]): Promise<ActionResult> {
 export async function duplicatePosts(ids: string[]): Promise<ActionResult<{ ids: string[] }>> {
   const parsed = uuids.safeParse(ids);
   if (!parsed.success) return fail("Nothing selected.");
-  const { supabase } = await requireUser();
-  const { data, error } = await supabase.rpc("duplicate_posts", { post_ids: parsed.data });
-  if (error) return fail(friendly(error.message));
-  refresh();
-  return ok({ ids: data as string[] });
+  const result = await duplicatePostsOp(await requireUser(), parsed.data);
+  if (result.ok) refresh();
+  return result;
 }
 
 /** Drag on the calendar: move a post to another day, keeping its time of day. */
@@ -199,21 +137,9 @@ export async function movePostToDate(postId: string, date: string): Promise<Acti
 export async function setPostsStatus(ids: string[], status: "draft" | "scheduled"): Promise<ActionResult<{ changed: number; skipped: number }>> {
   const parsed = uuids.safeParse(ids);
   if (!parsed.success) return fail("Nothing selected.");
-  const { supabase } = await requireUser();
-
-  const from = status === "scheduled" ? "draft" : "scheduled";
-  let query = supabase.from("post_targets").update({ status }).in("post_id", parsed.data).eq("status", from);
-  if (status === "scheduled") query = query.gt("scheduled_at", new Date().toISOString());
-  const { data, error } = await query.select("id");
-  if (error) return fail(friendly(error.message));
-
-  const { count } = await supabase
-    .from("post_targets")
-    .select("id", { count: "exact", head: true })
-    .in("post_id", parsed.data)
-    .eq("status", from);
-  refresh();
-  return ok({ changed: data?.length ?? 0, skipped: count ?? 0 });
+  const result = await setPostsStatusOp(await requireUser(), parsed.data, status);
+  if (result.ok) refresh();
+  return result;
 }
 
 /** Bulk: give the selected posts the next free posting slots, in the order given. */
@@ -577,17 +503,9 @@ export async function disconnectAccount(id: string): Promise<ActionResult> {
 /** Retry a failed target now. */
 export async function retryTarget(id: string): Promise<ActionResult> {
   if (!uuid.safeParse(id).success) return fail("Unknown post.");
-  const { supabase } = await requireUser();
-  const { data, error } = await supabase
-    .from("post_targets")
-    .update({ status: "scheduled", scheduled_at: new Date().toISOString() })
-    .eq("id", id)
-    .eq("status", "failed")
-    .select("id");
-  if (error) return fail(friendly(error.message));
-  if (!data?.length) return fail("That post is not in a failed state any more.");
-  refresh();
-  return ok(null);
+  const result = await retryTargetOp(await requireUser(), id);
+  if (result.ok) refresh();
+  return result;
 }
 
 /**

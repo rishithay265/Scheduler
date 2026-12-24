@@ -19,10 +19,23 @@ export function AuthForm({ mode, action }: Props) {
     () => "UTC",
   );
 
+  // Where to go after logging in, when an AI agent's access request sent the user here.
+  const next = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get("next") ?? "",
+    () => "",
+  );
+
   return (
     <Card className="p-6">
       <h1 className="mb-4 text-base font-semibold">{mode === "login" ? "Log in" : "Create your account"}</h1>
+      {mode === "login" && next ? (
+        <div className="mb-4">
+          <Notice tone="info">Log in to answer the access request from your AI agent.</Notice>
+        </div>
+      ) : null}
       <form action={formAction} className="space-y-4">
+        {mode === "login" ? <input type="hidden" name="next" value={next} /> : null}
         <div>
           <Label htmlFor="email">Email</Label>
           <Input id="email" name="email" type="email" autoComplete="email" required />

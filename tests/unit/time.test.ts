@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localToUtc, moveToLocalDate, parseDate, parseTime, utcToLocalInputs, formatInZone, isValidTimezone } from "@/lib/time";
+import { localToUtc, moveToLocalDate, parseDate, parseTime, parseWhen, utcToLocalInputs, formatInZone, isValidTimezone } from "@/lib/time";
 
 const d = (s: string) => parseDate(s)!;
 const t = (s: string) => parseTime(s)!;
@@ -113,5 +113,30 @@ describe("display", () => {
     const moved = moveToLocalDate(before.utc, d("2027-03-20"), "America/New_York");
     expect(moved.ok && moved.utc.toISOString()).toBe("2027-03-20T13:00:00.000Z");
     expect(before.utc.toISOString()).toBe("2027-03-10T14:00:00.000Z");
+  });
+});
+
+describe("parseWhen", () => {
+  it("reads a bare time as wall-clock time in the user's zone", () => {
+    expect(parseWhen("2027-01-05 09:00", "Asia/Kolkata")).toEqual({ ok: true, utc: new Date("2027-01-05T03:30:00Z") });
+    expect(parseWhen("2027-01-05T09:00", "America/New_York")).toEqual({ ok: true, utc: new Date("2027-01-05T14:00:00Z") });
+    expect(parseWhen(" 2027-07-05T18:30:00 ", "Europe/London")).toEqual({ ok: true, utc: new Date("2027-07-05T17:30:00Z") });
+  });
+
+  it("reads a time with Z or an offset as an exact instant, whatever the user's zone", () => {
+    expect(parseWhen("2027-01-05T09:00:00Z", "Asia/Kolkata")).toEqual({ ok: true, utc: new Date("2027-01-05T09:00:00Z") });
+    expect(parseWhen("2027-01-05T09:00:00+05:30", "America/New_York")).toEqual({ ok: true, utc: new Date("2027-01-05T03:30:00Z") });
+    expect(parseWhen("2027-01-05 09:00-0500", "UTC")).toEqual({ ok: true, utc: new Date("2027-01-05T14:00:00Z") });
+  });
+
+  it("refuses a wall-clock time that does not exist", () => {
+    const r = parseWhen("2027-03-14 02:30", "America/New_York");
+    expect(r.ok).toBe(false);
+  });
+
+  it("refuses things that are not times", () => {
+    for (const bad of ["tomorrow", "2027-01-05", "09:00", "2027-13-45 09:00", "2027-01-05 25:00", "2027-02-30T09:00:00Z", ""]) {
+      expect(parseWhen(bad, "UTC").ok, bad).toBe(false);
+    }
   });
 });

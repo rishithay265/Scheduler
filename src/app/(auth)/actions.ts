@@ -13,6 +13,12 @@ function readCredentials(formData: FormData) {
   return { email, password };
 }
 
+/** After login, only the agent consent page may be a return target. */
+function safeNext(value: FormDataEntryValue | null): string | null {
+  const next = typeof value === "string" ? value : "";
+  return /^\/oauth\/consent\?authorization_id=[\w\-.~%]{1,200}$/.test(next) ? next : null;
+}
+
 export async function login(_prev: AuthState, formData: FormData): Promise<AuthState> {
   const { email, password } = readCredentials(formData);
   if (!email || !password) return { error: "Enter your email and password." };
@@ -22,7 +28,7 @@ export async function login(_prev: AuthState, formData: FormData): Promise<AuthS
   if (error) {
     return { error: error.code === "email_not_confirmed" ? "Confirm your email first. Check your inbox." : "Wrong email or password." };
   }
-  redirect("/calendar");
+  redirect(safeNext(formData.get("next")) ?? "/calendar");
 }
 
 export async function signup(_prev: AuthState, formData: FormData): Promise<AuthState> {

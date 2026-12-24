@@ -7,6 +7,17 @@ const PUBLIC_PATHS = ["/login", "/signup", "/auth"];
 // /login. This is an early redirect only: every page and action checks the
 // session again through requireUser().
 export async function proxy(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+  // The MCP server and its OAuth metadata authenticate with bearer tokens,
+  // not the session cookie. /MCP in any letter case reaches /mcp.
+  if (pathname.toLowerCase() === "/mcp") {
+    if (pathname === "/mcp") return NextResponse.next({ request });
+    const target = request.nextUrl.clone();
+    target.pathname = "/mcp";
+    return NextResponse.rewrite(target);
+  }
+  if (pathname.startsWith("/.well-known/")) return NextResponse.next({ request });
+
   let response = NextResponse.next({ request });
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -34,6 +45,8 @@ export async function proxy(request: NextRequest) {
     const login = request.nextUrl.clone();
     login.pathname = "/login";
     login.search = "";
+    // An agent's access request survives the login, so the user lands back on it.
+    if (path === "/oauth/consent") login.searchParams.set("next", path + request.nextUrl.search);
     return NextResponse.redirect(login);
   }
   if (data.user && (path === "/login" || path === "/signup")) {
